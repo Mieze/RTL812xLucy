@@ -868,7 +868,6 @@ IOReturn RTL8125::getHardwareAddress(IOEthernetAddress *addr)
 IOReturn RTL8125::setPromiscuousMode(bool active)
 {
     struct rtl8125_private *tp = &linuxData;
-    UInt32 *filterAddr = (UInt32 *)&multicastFilter;
     UInt32 mcFilter[2];
     UInt32 rxMode;
 
@@ -881,8 +880,8 @@ IOReturn RTL8125::setPromiscuousMode(bool active)
     } else {
         DebugLog("Promiscuous mode disabled.\n");
         rxMode = (AcceptBroadcast | AcceptMulticast | AcceptMyPhys);
-        mcFilter[0] = *filterAddr++;
-        mcFilter[1] = *filterAddr;
+        mcFilter[0] = (multicastFilter & 0x00000000ffffffffULL);
+        mcFilter[1] = (multicastFilter >> 32);
     }
     rxMode |= tp->rtl8125_rx_config | (RTL_R32(tp, RxConfig) & rtlChipInfos[tp->chipset].RxConfigMask);
     RTL_W32(tp, RxConfig, rxMode);
@@ -902,25 +901,21 @@ IOReturn RTL8125::setPromiscuousMode(bool active)
 IOReturn RTL8125::setMulticastMode(bool active)
 {
     struct rtl8125_private *tp = &linuxData;
-    UInt32 *filterAddr = (UInt32 *)&multicastFilter;
-    UInt32 mcFilter[2];
     UInt32 rxMode;
 
     DebugLog("setMulticastMode() ===>\n");
     
     if (active) {
         rxMode = (AcceptBroadcast | AcceptMulticast | AcceptMyPhys);
-        mcFilter[0] = *filterAddr++;
-        mcFilter[1] = *filterAddr;
     } else{
         rxMode = (AcceptBroadcast | AcceptMyPhys);
-        mcFilter[1] = mcFilter[0] = 0;
+        multicastFilter = 0ULL;
     }
     rxMode |= tp->rtl8125_rx_config | (RTL_R32(tp, RxConfig) & rtlChipInfos[tp->chipset].RxConfigMask);
     RTL_W32(tp, RxConfig, rxMode);
-    RTL_W32(tp, MAR0, mcFilter[0]);
-    RTL_W32(tp, MAR1, mcFilter[1]);
-    
+    RTL_W32(tp, MAR0, (multicastFilter & 0x00000000ffffffffULL));
+    RTL_W32(tp, MAR1, (multicastFilter >> 32));
+
     if (active)
         set_bit(__M_CAST, &stateFlags);
     else
@@ -935,7 +930,6 @@ IOReturn RTL8125::setMulticastList(IOEthernetAddress *addrs, UInt32 count)
 {
     struct rtl8125_private *tp = &linuxData;
     UInt64 filter = 0;
-    UInt32 *filterAddr = (UInt32 *)&multicastFilter;
     UInt32 i, bitNumber;
     
     DebugLog("setMulticastList() ===>\n");
@@ -943,14 +937,15 @@ IOReturn RTL8125::setMulticastList(IOEthernetAddress *addrs, UInt32 count)
     if (count <= kMCFilterLimit) {
         for (i = 0; i < count; i++, addrs++) {
             bitNumber = ether_crc(6, reinterpret_cast<unsigned char *>(addrs)) >> 26;
-            filter |= (1 << (bitNumber & 0x3f));
+            filter |= (1ULL << (bitNumber & 0x3f));
         }
         multicastFilter = OSSwapInt64(filter);
     } else {
         multicastFilter = 0xffffffffffffffff;
     }
-    RTL_W32(tp, MAR0, *filterAddr++);
-    RTL_W32(tp, MAR1, *filterAddr);
+    RTL_W32(tp, MAR0, (multicastFilter & 0x00000000ffffffffULL));
+    RTL_W32(tp, MAR1, (multicastFilter >> 32));
+    DebugLog("multicastFilter: %#llx", multicastFilter);
 
     DebugLog("setMulticastList() <===\n");
 
